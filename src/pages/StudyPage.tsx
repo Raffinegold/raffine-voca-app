@@ -5,7 +5,7 @@ import { Button, Card, Modal, ProgressRing, useToast } from '../components/ui';
 import { buildChoices, buildMission, buildReviewOnly, type MissionItem } from '../lib/mission';
 import { computeStreak, computeWeekStats } from '../lib/stats';
 import { speak, speechSupported } from '../lib/speech';
-import { cn, levenshtein, pct, shuffle } from '../lib/util';
+import { cn, levenshtein, pct, shuffle, todayStr, ymd } from '../lib/util';
 import type { Word } from '../types';
 
 type Stage = 'card' | 'choice' | 'spell' | 'result';
@@ -28,7 +28,24 @@ export default function StudyPage() {
   const mode = ((location.state as { mode?: 'today' | 'review' } | null)?.mode ?? 'today') as 'today' | 'review';
 
   const [mission] = useState(() => (student ? (mode === 'today' ? buildMission(student) : buildReviewOnly(student)) : null));
-  const items = mission?.items ?? [];
+  /** 이어서 하기 — 오늘 이미 답한 단어는 건너뛰고 남은 단어부터 시작합니다(진행 초기화 방지) */
+  const items = useMemo(() => {
+    const base = mission?.items ?? [];
+    if (!student || mode !== 'today' || base.length === 0) return base;
+    const today = todayStr();
+    const answeredToday = new Set(
+      store
+        .logsFor(student.id)
+        .filter((l) => ymd(new Date(l.answered_at)) === today)
+        .map((l) => l.word_id)
+    );
+    if (answeredToday.size === 0) return base;
+    const left = base.filter((i) => !answeredToday.has(i.word.id));
+    // 오늘 미션 단어를 이미 다 했으면 '한 번 더 복습'으로 전체를 다시 봅니다
+    return left.length > 0 ? left : base;
+    // 세션 중 재계산되지 않도록 마운트 시점 기준으로만 계산합니다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mission, student?.id, mode]);
 
   const [stage, setStage] = useState<Stage>('card');
   const [cardIndex, setCardIndex] = useState(0);
@@ -39,6 +56,9 @@ export default function StudyPage() {
   const [spellValue, setSpellValue] = useState('');
   const [spellFeedback, setSpellFeedback] = useState<{ ok: boolean; note?: string } | null>(null);
   const [graded, setGraded] = useState<{ wordId: string; correct: boolean }[]>([]);
+  /** 카드 단계에서 넘긴 장수 — 결과 화면 카운트에 포함합니다 */
+  const [cardDone, setCardDone] = useState(0);
+  const [cardKnown, setCardKnown] = useState(0);
   const [questionStart, setQuestionStart] = useState(() => Date.now());
   const [exitOpen, setExitOpen] = useState(false);
 
@@ -106,6 +126,8 @@ export default function StudyPage() {
 
   const onCardAnswer = (knew: boolean) => {
     store.recordAnswer(student, currentCard.word, knew, 'card', 3000);
+    setCardDone((n) => n + 1);
+    if (knew) setCardKnown((n) => n + 1);
     setFlipped(false);
     if (cardIndex + 1 < items.length) setCardIndex(cardIndex + 1);
     else {
@@ -143,7 +165,8 @@ export default function StudyPage() {
   };
 
   const gradedCorrect = graded.filter((g) => g.correct).length;
-  const accuracy = pct(gradedCorrect, graded.length);
+  // 카드만 하고 끝낸 경우에도 결과가 0%로 보이지 않게, 카드 자기평가로 정답률을 대신합니다
+  const accuracy = graded.length > 0 ? pct(gradedCorrect, graded.length) : pct(cardKnown, cardDone);
   const stats = computeWeekStats(student);
   const streak = computeStreak(student.id);
 
@@ -417,7 +440,8 @@ export default function StudyPage() {
                 {accuracy >= 90 ? '완벽에 가까워요! 🌟' : accuracy >= 70 ? '좋아요, 계속 가요! 💪' : '오늘도 해냈어요. 내일 다시 보면 돼요 🙂'}
               </p>
               <p className="mt-1 text-sm text-slate-500">
-                {items.length}단어 · 정답 {gradedCorrect} / {graded.length}
+                {items.length}단어 · 카드 {cardDone}장 확인
+                {graded.length > 0 ? ` · 정답 ${gradedCorrect} / ${graded.length}` : ''}
               </p>
               <div className="mt-4 grid grid-cols-3 gap-2 rounded-2xl bg-slate-50 p-3">
                 <div>
