@@ -42,8 +42,12 @@ function AdminRoute({ children }: { children: JSX.Element }) {
 }
 
 function HomeSwitch() {
-  const { session } = useSession();
-  if (session?.role === 'student') return <StudentHome />;
+  const { session, student, logout } = useSession();
+  // 예전 계정 정보가 남아 있는데 그 학생이 더 이상 없으면 빈 화면이 됩니다 → 로그인 화면으로 되돌립니다
+  useEffect(() => {
+    if (session?.role === 'student' && !student) logout();
+  }, [session, student, logout]);
+  if (session?.role === 'student' && student) return <StudentHome />;
   if (session?.role === 'admin') return <Navigate to="/admin" replace />;
   return <LoginPage />;
 }
